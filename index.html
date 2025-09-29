@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Jaspreet's Birthday Run!</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Poppins:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Poppins', sans-serif;
+            background-color: #1a1a2e;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+            touch-action: none; /* Prevents scrolling on mobile */
+        }
+        .font-display { font-family: 'Fredoka One', cursive; }
+        canvas {
+            background: linear-gradient(to bottom, #89f7fe 0%, #66a6ff 100%);
+            display: block;
+            max-width: 100%;
+            max-height: 100%;
+            border-radius: 1rem;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+        }
+        .ui-overlay {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            color: white;
+            background: rgba(0,0,0,0.5);
+            backdrop-filter: blur(5px);
+        }
+        .ui-box {
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid rgba(255, 255, 255, 0.2);
+            padding: 2rem 3rem;
+            border-radius: 1.5rem;
+        }
+        .ui-button {
+            background-color: #ff477e;
+            padding: 0.75rem 2rem;
+            border-radius: 9999px;
+            font-weight: bold;
+            font-size: 1.25rem;
+            transition: transform 0.2s, background-color 0.2s;
+            box-shadow: 0 4px 15px rgba(255, 71, 126, 0.4);
+        }
+        .ui-button:hover {
+            transform: scale(1.1);
+            background-color: #ff6a99;
+        }
+    </style>
+</head>
+<body>
+    <audio id="bg-music" loop>
+        <source src="https://cdn.pixabay.com/audio/2022/08/04/audio_32b21235b2.mp3" type="audio/mpeg">
+    </audio>
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- UI Overlays -->
+    <div id="startScreen" class="ui-overlay">
+        <div class="ui-box">
+            <h1 class="font-display text-5xl text-yellow-300" style="text-shadow: 2px 2px 0 #c000ff;">Jaspreet's Birthday Run!</h1>
+            <p class="mt-4 mb-8">Collect 19 gems to reveal a surprise!</p>
+            <button id="startButton" class="ui-button">Start Game</button>
+        </div>
+    </div>
+
+    <div id="gameOverScreen" class="ui-overlay hidden">
+        <div class="ui-box">
+            <h1 class="font-display text-5xl text-red-400">Game Over</h1>
+            <p class="text-2xl mt-4">Final Score: <span id="finalScore">0</span></p>
+            <p class="text-xl">Gems Collected: <span id="finalGems">0</span>/19</p>
+            <button id="restartButton" class="ui-button mt-8">Play Again</button>
+        </div>
+    </div>
+    
+    <div id="specialMessage" class="ui-overlay hidden">
+         <div class="ui-box">
+            <h1 class="font-display text-4xl text-pink-400">Happy 19th, Jaspreet!</h1>
+            <p class="text-2xl mt-4">This game is for you 🎉💜</p>
+        </div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // UI Elements
+    const startScreen = document.getElementById('startScreen');
+    const gameOverScreen = document.getElementById('gameOverScreen');
+    const specialMessage = document.getElementById('specialMessage');
+    const startButton = document.getElementById('startButton');
+    const restartButton = document.getElementById('restartButton');
+    const finalScoreEl = document.getElementById('finalScore');
+    const finalGemsEl = document.getElementById('finalGems');
+    const bgMusic = document.getElementById('bg-music');
+    bgMusic.volume = 0.3;
+
+    let gameState = 'start'; // 'start', 'playing', 'gameOver'
+    let score = 0;
+    let gemsCollected = 0;
+
+    // Game constants
+    const LANES = 3;
+    const LANE_WIDTH = 100;
+    const JUMP_HEIGHT = 180;
+    const JUMP_DURATION = 0.8; // seconds
+    const GRAVITY = (2 * JUMP_HEIGHT) / (JUMP_DURATION * JUMP_DURATION);
+    const INITIAL_JUMP_VELOCITY = -Math.sqrt(2 * GRAVITY * JUMP_HEIGHT);
+
+    // Game variables
+    let gameSpeed = 7;
+    let baseGameSpeed = 7;
+    
+    // Player setup
+    const player = {
+        width: 50,
+        height: 70,
+        lane: 1,
+        x: 0, // Calculated dynamically
+        y: 0, // Ground position
+        targetY: 0,
+        velocityY: 0,
+        isJumping: false,
+        powerups: {
+            shield: false,
+            highJump: false,
+            speedBoost: false,
+            scoreMultiplier: false
+        },
+        powerupTimers: {
+            shield: 0,
+            highJump: 0,
+            speedBoost: 0,
+            scoreMultiplier: 0
+        }
+    };
+    
+    let obstacles = [];
+    let collectibles = [];
+    let particles = [];
+
+    // --- Sizing and Setup ---
+    function setCanvasSize() {
+        const aspectRatio = 9 / 16;
+        const screenHeight = window.innerHeight * 0.95;
+        const screenWidth = window.innerWidth * 0.95;
+
+        if (screenWidth / screenHeight > aspectRatio) {
+            canvas.height = screenHeight;
+            canvas.width = screenHeight * aspectRatio;
+        } else {
+            canvas.width = screenWidth;
+            canvas.height = screenWidth / aspectRatio;
+        }
+        player.y = canvas.height - player.height - 20; // Set ground position
+        player.targetY = player.y;
+    }
+
+    // --- Game Initialization ---
+    function init() {
+        gameState = 'playing';
+        score = 0;
+        gemsCollected = 0;
+        gameSpeed = 7;
+        baseGameSpeed = 7;
+        player.lane = 1;
+        player.isJumping = false;
+        player.velocityY = 0;
+        player.y = canvas.height - player.height - 20;
+        player.powerups = { shield: false, highJump: false, speedBoost: false, scoreMultiplier: false };
+        player.powerupTimers = { shield: 0, highJump: 0, speedBoost: 0, scoreMultiplier: 0 };
+        obstacles = [];
+        collectibles = [];
+        startScreen.classList.add('hidden');
+        gameOverScreen.classList.add('hidden');
+        specialMessage.classList.add('hidden');
+        if (bgMusic.paused) {
+            bgMusic.play().catch(e => console.log("Audio play failed, user interaction needed."));
+        }
+        lastTime = performance.now();
+        gameLoop();
+    }
+    
+    // --- Input Handling ---
+    let touchStartX = 0;
+    let touchStartY = 0;
+    
+    window.addEventListener('keydown', e => {
+        if (gameState !== 'playing') return;
+        if (e.key === 'ArrowLeft' && player.lane > 0) player.lane--;
+        if (e.key === 'ArrowRight' && player.lane < LANES - 1) player.lane++;
+        if (e.key === 'ArrowUp' && !player.isJumping) startJump();
+    });
+    
+    canvas.addEventListener('touchstart', e => {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+    });
+    
+    canvas.addEventListener('touchend', e => {
+        if (gameState !== 'playing') return;
+        const touchEndX = e.changedTouches[0].clientX;
+        const touchEndY = e.changedTouches[0].clientY;
+        const dx = touchEndX - touchStartX;
+        const dy = touchEndY - touchStartY;
+        
+        if (Math.abs(dx) > Math.abs(dy)) { // Horizontal swipe
+            if (dx > 30 && player.lane < LANES - 1) player.lane++;
+            if (dx < -30 && player.lane > 0) player.lane--;
+        } else { // Vertical swipe
+            if (dy < -30 && !player.isJumping) startJump();
+        }
+    });
+
+    function startJump() {
+        player.isJumping = true;
+        let jumpVelocity = INITIAL_JUMP_VELOCITY;
+        if(player.powerups.highJump) jumpVelocity *= 1.3;
+        player.velocityY = jumpVelocity;
+    }
+
+    // --- Game Object Generation ---
+    let lastObstacleSpawn = 0;
+    function spawnObjects(currentTime) {
+        if (currentTime - lastObstacleSpawn > 800 / (gameSpeed/7)) {
+            const lane = Math.floor(Math.random() * LANES);
+            const type = Math.random() > 0.6 ? 'tall' : 'short';
+            obstacles.push({
+                x: (canvas.width / 2) - (LANE_WIDTH * LANES / 2) + (lane * LANE_WIDTH),
+                y: -100,
+                width: LANE_WIDTH,
+                height: type === 'tall' ? 150 : 60,
+                type: type,
+                lane: lane
+            });
+            lastObstacleSpawn = currentTime;
+            
+            // Spawn collectibles in other lanes
+            for (let i = 0; i < LANES; i++) {
+                if (i !== lane && Math.random() > 0.4) {
+                     spawnCollectible(i, -150);
+                }
+            }
+        }
+    }
+    
+    function spawnCollectible(lane, yPos) {
+        const types = ['cupcake', 'balloon', 'hat', 'crown', 'gem'];
+        let type = 'gem';
+        const rand = Math.random();
+        if (rand < 0.05) type = 'cupcake';
+        else if (rand < 0.1) type = 'balloon';
+        else if (rand < 0.15) type = 'hat';
+        else if (rand < 0.2) type = 'crown';
+
+        collectibles.push({
+            x: (canvas.width / 2) - (LANE_WIDTH * LANES / 2) + (lane * LANE_WIDTH),
+            y: yPos,
+            width: 40,
+            height: 40,
+            type: type,
+            lane: lane
+        });
+    }
+
+    // --- Update Logic ---
+    function update(dt) {
+        score += dt * gameSpeed;
+
+        // Update player position
+        player.x = (canvas.width / 2) - (LANE_WIDTH * LANES / 2) + (player.lane * LANE_WIDTH) + (LANE_WIDTH - player.width) / 2;
+        
+        if (player.isJumping) {
+            player.velocityY += GRAVITY * dt;
+            player.y += player.velocityY * dt;
+            if (player.y >= player.targetY) {
+                player.y = player.targetY;
+                player.isJumping = false;
+                player.velocityY = 0;
+            }
+        }
+        
+        // Update powerups
+        for(const key in player.powerupTimers) {
+            if (player.powerupTimers[key] > 0) {
+                player.powerupTimers[key] -= dt;
+                if(player.powerupTimers[key] <= 0) {
+                    deactivatePowerup(key);
+                }
+            }
+        }
+
+        // Update obstacles
+        obstacles.forEach(obs => obs.y += gameSpeed);
+        obstacles = obstacles.filter(obs => obs.y < canvas.height + obs.height);
+        
+        // Update collectibles
+        collectibles.forEach(col => col.y += gameSpeed);
+        collectibles = collectibles.filter(col => col.y < canvas.height + col.height);
+
+        // Update particles
+        particles.forEach(p => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.alpha -= 0.02;
+        });
+        particles = particles.filter(p => p.alpha > 0);
+        
+        // Collision detection
+        checkCollisions();
+    }
+
+    function checkCollisions() {
+        // Obstacles
+        obstacles.forEach(obs => {
+            if (player.lane === obs.lane) {
+                const isColliding = player.y < obs.y + obs.height && player.y + player.height > obs.y;
+                if (isColliding) {
+                    if (player.powerups.shield) {
+                        deactivatePowerup('shield');
+                        createParticles(obs.x + obs.width / 2, obs.y + obs.height / 2, '#fff', 20);
+                        obs.y = canvas.height * 2; // Remove obstacle
+                    } else {
+                        endGame();
+                    }
+                }
+            }
+        });
+        
+        // Collectibles
+        collectibles.forEach((col, index) => {
+             if (player.lane === col.lane) {
+                const isColliding = player.y < col.y + col.height && player.y + player.height > col.y;
+                if(isColliding) {
+                    collect(col);
+                    collectibles.splice(index, 1);
+                }
+             }
+        });
+    }
+
+    function collect(item) {
+        createParticles(item.x + item.width / 2, item.y + item.height / 2, '#FFD700', 10);
+        switch(item.type) {
+            case 'gem':
+                gemsCollected++;
+                if (gemsCollected === 19) {
+                    specialMessage.classList.remove('hidden');
+                    setTimeout(() => specialMessage.classList.add('hidden'), 4000);
+                }
+                break;
+            case 'cupcake': activatePowerup('speedBoost', 5); break;
+            case 'balloon': activatePowerup('highJump', 8); break;
+            case 'hat': activatePowerup('shield', 1); break; // Lasts for one hit
+            case 'crown': activatePowerup('scoreMultiplier', 10); break;
+        }
+    }
+    
+    function activatePowerup(type, duration) {
+        player.powerups[type] = true;
+        if(type === 'shield') return; // Shield is a one-time use
+        
+        player.powerupTimers[type] = duration;
+        
+        if (type === 'speedBoost') gameSpeed = baseGameSpeed * 1.5;
+        if (type === 'scoreMultiplier') score += 5000;
+    }
+    
+    function deactivatePowerup(type) {
+        player.powerups[type] = false;
+        player.powerupTimers[type] = 0;
+        if (type === 'speedBoost') gameSpeed = baseGameSpeed;
+    }
+
+    function createParticles(x, y, color, count) {
+        for(let i=0; i<count; i++) {
+            particles.push({
+                x, y,
+                vx: (Math.random() - 0.5) * 5,
+                vy: (Math.random() - 0.5) * 5,
+                alpha: 1,
+                color: color,
+                size: Math.random() * 3 + 1
+            });
+        }
+    }
+
+    // --- Drawing ---
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // Draw lanes
+        const startX = (canvas.width / 2) - (LANE_WIDTH * LANES / 2);
+        for (let i = 0; i < LANES + 1; i++) {
+            ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(startX + i * LANE_WIDTH, 0);
+            ctx.lineTo(startX + i * LANE_WIDTH, canvas.height);
+            ctx.stroke();
+        }
+
+        // Draw player
+        ctx.fillStyle = player.powerups.shield ? '#00FFFF' : '#FF69B4'; // Aqua shield, Pink player
+        ctx.fillRect(player.x, player.y, player.width, player.height);
+        // Draw party hat
+        if (player.powerups.shield) {
+            ctx.fillStyle = '#ffc700';
+            ctx.beginPath();
+            ctx.moveTo(player.x + player.width/2, player.y - 20);
+            ctx.lineTo(player.x, player.y);
+            ctx.lineTo(player.x + player.width, player.y);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Draw obstacles
+        obstacles.forEach(obs => {
+            ctx.fillStyle = obs.type === 'tall' ? '#d9534f' : '#f0ad4e'; // Red candle, Orange gift
+            ctx.fillRect(obs.x + 5, obs.y, obs.width - 10, obs.height);
+        });
+        
+        // Draw collectibles
+        collectibles.forEach(col => {
+            switch(col.type) {
+                case 'gem': ctx.fillStyle = '#00BFFF'; break;
+                case 'cupcake': ctx.fillStyle = '#FFC0CB'; break;
+                case 'balloon': ctx.fillStyle = '#FFFF00'; break;
+                case 'hat': ctx.fillStyle = '#9370DB'; break;
+                case 'crown': ctx.fillStyle = '#FFD700'; break;
+            }
+            ctx.fillRect(col.x + (col.width/2), col.y, col.width, col.height);
+        });
+
+        // Draw particles
+        particles.forEach(p => {
+            ctx.globalAlpha = p.alpha;
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x, p.y, p.size, p.size);
+            ctx.globalAlpha = 1;
+        });
+
+        // Draw HUD
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 24px "Poppins"';
+        ctx.textAlign = 'left';
+        ctx.fillText(`Score: ${Math.floor(score)}`, 20, 40);
+        ctx.textAlign = 'right';
+        ctx.fillText(`Gems: ${gemsCollected}/19`, canvas.width - 20, 40);
+    }
+    
+    // --- Game Loop ---
+    let lastTime = 0;
+    function gameLoop(currentTime) {
+        if (gameState !== 'playing') return;
+        
+        currentTime = currentTime || performance.now();
+        const deltaTime = (currentTime - lastTime) / 1000;
+        lastTime = currentTime;
+
+        spawnObjects(currentTime);
+        update(deltaTime);
+        draw();
+        
+        requestAnimationFrame(gameLoop);
+    }
+    
+    // --- Game State Management ---
+    function endGame() {
+        gameState = 'gameOver';
+        bgMusic.pause();
+        bgMusic.currentTime = 0;
+        finalScoreEl.textContent = Math.floor(score);
+        finalGemsEl.textContent = gemsCollected;
+        gameOverScreen.classList.remove('hidden');
+    }
+
+    // --- Event Listeners ---
+    startButton.addEventListener('click', init);
+    restartButton.addEventListener('click', init);
+    window.addEventListener('resize', setCanvasSize);
+
+    // Initial setup
+    setCanvasSize();
+
+</script>
+</body>
+</html>
